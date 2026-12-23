@@ -13,6 +13,7 @@ matplotlib.use("Agg")
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
+import seaborn as sns
 import torch
 
 
@@ -457,4 +458,235 @@ def plot_overfit_check(
         y=1.02,
     )
     fig.tight_layout()
+    return _save_figure(fig, save_path)
+
+
+def plot_loss_accuracy_curves(
+    logs_dict: Dict[str, dict],
+    save_path: str,
+    title: str = "Đường cong huấn luyện trên CIFAR-10 (50 epochs) — Nhóm GCN/GAT & GreedyViG",
+) -> str:
+    """
+    Check 4.1: Vẽ 2 biểu đồ cạnh nhau (Train vs Val Loss, Train vs Val Accuracy)
+    trên 50 epochs cho các mô hình tiêu biểu trên CIFAR-10 (300 dpi).
+    """
+    fig, (ax_loss, ax_acc) = plt.subplots(1, 2, figsize=(13.8, 5.4))
+    palette = ["#2563eb", "#0891b2", "#dc2626", "#16a34a"]
+
+    for (label, d), color in zip(logs_dict.items(), palette):
+        h = d["history"]
+        epochs = list(range(1, len(h["train_loss"]) + 1))
+        ax_loss.plot(epochs, h["train_loss"], linestyle="--", lw=1.4, alpha=0.65, color=color)
+        ax_loss.plot(epochs, h["val_loss"], linestyle="-", lw=2.2, color=color, label=f"{label} (cuối: {h['val_loss'][-1]:.3f})")
+
+        ax_acc.plot(epochs, h["train_acc"], linestyle="--", lw=1.4, alpha=0.65, color=color)
+        ax_acc.plot(epochs, h["val_acc"], linestyle="-", lw=2.2, color=color, label=f"{label} (best: {d['best_val_acc']:.2f}%)")
+
+    # Chú thích nét đứt (Train) vs nét liền (Val)
+    style_handles = [
+        plt.Line2D([0], [0], color="#334155", lw=1.5, linestyle="--", label="Train (nét đứt)"),
+        plt.Line2D([0], [0], color="#334155", lw=2.2, linestyle="-", label="Val/Test (nét liền)"),
+    ]
+
+    ax_loss.set_title("Hàm mất mát (Train vs Val Loss)", fontsize=11.8, fontweight="bold")
+    ax_loss.set_xlabel("Epoch")
+    ax_loss.set_ylabel("Cross-Entropy Loss")
+    ax_loss.grid(True, linestyle="--", alpha=0.45)
+    h1, l1 = ax_loss.get_legend_handles_labels()
+    ax_loss.legend(h1 + style_handles, l1 + [h.get_label() for h in style_handles], fontsize=8.2, loc="upper right")
+
+    ax_acc.set_title("Độ chính xác (Train vs Val Accuracy)", fontsize=11.8, fontweight="bold")
+    ax_acc.set_xlabel("Epoch")
+    ax_acc.set_ylabel("Accuracy (%)")
+    ax_acc.grid(True, linestyle="--", alpha=0.45)
+    ax_acc.legend(fontsize=8.2, loc="lower right")
+
+    fig.suptitle(
+        title,
+        fontsize=13.2,
+        fontweight="bold",
+        y=1.02,
+    )
+    fig.tight_layout()
+    return _save_figure(fig, save_path)
+
+
+def plot_benchmark_comparison(
+    cifar_rows: List[dict],
+    a10_rows: List[dict],
+    save_path: str,
+) -> str:
+    """
+    So sánh 6 kiến trúc (Nhóm thuần đồ thị vs Nhóm lai CNN–GNN/Transformer)
+    trên CIFAR-10 (Val Acc) và Animals-10 (Val Acc + Macro-F1) (300 dpi).
+    """
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.6, 5.9))
+    color_graph = "#2563eb"
+    color_hybrid = "#0d9488"
+    color_f1 = "#f59e0b"
+
+    # Panel 1: CIFAR-10
+    labels_c = [r["label"] for r in cifar_rows][::-1]
+    vals_c = [r["val_acc"] for r in cifar_rows][::-1]
+    colors_c = [color_hybrid if r["family"] == "hybrid" else color_graph for r in cifar_rows][::-1]
+    y_c = np.arange(len(labels_c))
+    bars1 = ax1.barh(y_c, vals_c, height=0.58, color=colors_c, edgecolor="#1e293b", linewidth=0.6)
+    ax1.set_yticks(y_c)
+    ax1.set_yticklabels(labels_c, fontsize=10, fontweight="bold")
+    ax1.set_xlim(70, 91.5)
+    ax1.set_xlabel("Best Val Accuracy (%)")
+    ax1.set_title("CIFAR-10 (32×32, patch 4×4, 64 nút)", fontsize=11.8, fontweight="bold")
+    ax1.grid(axis="x", linestyle="--", alpha=0.45)
+    for bar, v in zip(bars1, vals_c):
+        ax1.text(v + 0.35, bar.get_y() + bar.get_height() / 2.0, f"{v:.2f}%", va="center", fontsize=9.2, fontweight="bold", color="#0f172a")
+
+    # Panel 2: Animals-10 (Val Acc & Macro-F1)
+    labels_a = [r["label"] for r in a10_rows][::-1]
+    accs_a = [r["val_acc"] for r in a10_rows][::-1]
+    f1s_a = [r["macro_f1"] if r["macro_f1"] is not None else 0.0 for r in a10_rows][::-1]
+    colors_a = [color_hybrid if r["family"] == "hybrid" else color_graph for r in a10_rows][::-1]
+    y_a = np.arange(len(labels_a))
+    bh = 0.35
+    bars2_acc = ax2.barh(y_a + bh / 2.0, accs_a, height=bh, color=colors_a, edgecolor="#1e293b", linewidth=0.6)
+    bars2_f1 = ax2.barh(y_a - bh / 2.0, f1s_a, height=bh, color=color_f1, alpha=0.9, edgecolor="#78350f", linewidth=0.6)
+    ax2.set_yticks(y_a)
+    ax2.set_yticklabels(labels_a, fontsize=10, fontweight="bold")
+    ax2.set_xlim(60, 86.0)
+    ax2.set_xlabel("Độ đo (%) — Val Acc & Macro-F1")
+    ax2.set_title("Animals-10 (64×64, patch 8×8, lệch lớp ~3.3×)", fontsize=11.8, fontweight="bold")
+    ax2.grid(axis="x", linestyle="--", alpha=0.45)
+    for bar, v in zip(bars2_acc, accs_a):
+        ax2.text(v + 0.3, bar.get_y() + bar.get_height() / 2.0, f"{v:.2f}%", va="center", fontsize=8.3, fontweight="bold", color="#0f172a")
+    for bar, v in zip(bars2_f1, f1s_a):
+        ax2.text(v + 0.3, bar.get_y() + bar.get_height() / 2.0, f"F1 {v:.1f}%", va="center", fontsize=8.0, color="#92400e")
+
+    legend_handles = [
+        mpatches.Patch(facecolor=color_graph, edgecolor="#1e293b", label="Nhóm thuần đồ thị (Patch tuyến tính)"),
+        mpatches.Patch(facecolor=color_hybrid, edgecolor="#1e293b", label="Nhóm lai CNN–GNN / Transformer"),
+        mpatches.Patch(facecolor=color_f1, edgecolor="#78350f", label="Macro-F1 (Animals-10)"),
+    ]
+    fig.legend(handles=legend_handles, loc="lower center", ncol=3, frameon=True, fontsize=9.5, bbox_to_anchor=(0.5, -0.02))
+    fig.suptitle(
+        "Tổng hợp so sánh 6 kiến trúc (50 epochs, huấn luyện từ đầu) trên CIFAR-10 & Animals-10",
+        fontsize=13.2,
+        fontweight="bold",
+        y=1.01,
+    )
+    fig.tight_layout(rect=[0, 0.04, 1, 0.97])
+    return _save_figure(fig, save_path)
+
+
+def plot_confusion_matrix(
+    cm: np.ndarray,
+    class_names: List[str],
+    save_path: str,
+    title: str = "Ma trận nhầm lẫn trên CIFAR-10 Test (10,000 ảnh)",
+) -> str:
+    """
+    Check 4.2: Vẽ ma trận nhầm lẫn 10x10 bằng seaborn.heatmap, hiển thị cả số lượng & %.
+    """
+    row_sums = cm.sum(axis=1, keepdims=True)
+    cm_pct = np.divide(cm.astype(float), np.maximum(row_sums, 1)) * 100.0
+
+    annot = np.empty_like(cm, dtype=object)
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            annot[i, j] = f"{cm[i, j]}\n({cm_pct[i, j]:.1f}%)"
+
+    fig, ax = plt.subplots(figsize=(10.2, 8.6))
+    sns.heatmap(
+        cm_pct,
+        annot=annot,
+        fmt="",
+        cmap="Blues",
+        vmin=0,
+        vmax=100,
+        xticklabels=class_names,
+        yticklabels=class_names,
+        linewidths=0.5,
+        linecolor="#cbd5e1",
+        cbar_kws={"label": "Tỷ lệ theo lớp thật (%)"},
+        annot_kws={"size": 7.6},
+        ax=ax,
+    )
+    ax.set_xlabel("Nhãn dự đoán (Predicted Label)", fontsize=11, fontweight="bold", labelpad=8)
+    ax.set_ylabel("Nhãn thật (True Label)", fontsize=11, fontweight="bold", labelpad=8)
+    ax.set_title(title, fontsize=12.4, fontweight="bold", pad=12)
+    plt.setp(ax.get_xticklabels(), rotation=35, ha="right", fontsize=9.5)
+    plt.setp(ax.get_yticklabels(), rotation=0, fontsize=9.5)
+    fig.tight_layout()
+    return _save_figure(fig, save_path)
+
+
+def plot_graph_explainability(
+    samples: List[dict],
+    save_path: str,
+    grid_size: int = 8,
+    patch_size: int = 4,
+    model_label: str = "GCN (k=8, L=3)",
+) -> str:
+    """
+    Check 4.3: Diễn giải liên kết bộ phận k-NN của mô hình đã huấn luyện (mặc định GCN k=8, L=3).
+    Mỗi hàng = 1 ảnh Test tiêu biểu:
+      - Cột 1: Ảnh gốc + nhãn & xác suất Softmax
+      - Cột 2: Cạnh Dynamic k-NN ở Tầng 1 (nông — theo màu sắc/kết cấu)
+      - Cột 3: Cạnh Dynamic k-NN ở Tầng 3 (sâu — liên kết bộ phận ngữ nghĩa tầm xa)
+    """
+    n_rows = len(samples)
+    fig, axes = plt.subplots(n_rows, 3, figsize=(11.2, 3.65 * n_rows))
+    if n_rows == 1:
+        axes = np.expand_dims(axes, axis=0)
+
+    for r, s in enumerate(samples):
+        img_np = s["img_np"]
+        q = s["query_node"]
+        ax0, ax1, ax2 = axes[r]
+
+        ax0.imshow(img_np)
+        ax0.set_title(
+            f"Ảnh Test #{s['test_index']}: {s['class_name']}\n"
+            f"Dự đoán: {s['pred_name']} ({s['confidence']:.1f}%)",
+            fontsize=10.2,
+            fontweight="bold",
+        )
+        ax0.axis("off")
+
+        draw_knn_panel(
+            ax1,
+            img_np,
+            s["knn_layer1"],
+            query_node=q,
+            title=f"Tầng 1 (nông) — Node đỏ #{q} → k=8",
+            color="#f97316",
+            patch_size=patch_size,
+            grid_size=grid_size,
+        )
+        draw_knn_panel(
+            ax2,
+            img_np,
+            s["knn_layer3"],
+            query_node=q,
+            title=f"Tầng 3 (sâu) — Node đỏ #{q} → k=8",
+            color="#ef4444",
+            patch_size=patch_size,
+            grid_size=grid_size,
+        )
+
+    fig.suptitle(
+        f"Diễn giải mô hình {model_label}: Tiến hóa đồ thị Dynamic k-NN từ Tầng 1 đến Tầng 3",
+        fontsize=12.8,
+        fontweight="bold",
+        y=0.995,
+    )
+    fig.text(
+        0.5,
+        0.006,
+        "Nhờ kết nối k-NN theo độ tương đồng đặc trưng, các bộ phận thuộc cùng vật thể dù cách xa nhau vẫn trao đổi được thông tin qua GNN, "
+        "khắc phục điểm yếu cục bộ của CNN.",
+        ha="center",
+        fontsize=9.3,
+        style="italic",
+        color="#334155",
+    )
+    fig.tight_layout(rect=[0, 0.025, 1, 0.965])
     return _save_figure(fig, save_path)

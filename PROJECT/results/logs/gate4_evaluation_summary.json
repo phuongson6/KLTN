@@ -1,0 +1,180 @@
+{
+  "focus": "Option A — Animals-10 (primary animal classification), CIFAR-10 (standard benchmark)",
+  "gcn_k8_l3_test": {
+    "test_acc": 80.03,
+    "macro_f1": 80.02,
+    "animal_vs_vehicle": {
+      "animal_6cls_avg_acc": 76.05,
+      "vehicle_4cls_avg_acc": 86.0,
+      "gap_vehicle_minus_animal": 9.95
+    },
+    "per_class_acc": {
+      "airplane": 82.8,
+      "automobile": 88.4,
+      "bird": 74.4,
+      "cat": 63.9,
+      "deer": 74.7,
+      "dog": 75.1,
+      "frog": 86.4,
+      "horse": 81.8,
+      "ship": 87.4,
+      "truck": 85.4
+    },
+    "top5_confusions": [
+      {
+        "true": "cat",
+        "pred": "dog",
+        "count": 179
+      },
+      {
+        "true": "dog",
+        "pred": "cat",
+        "count": 130
+      },
+      {
+        "true": "ship",
+        "pred": "airplane",
+        "count": 65
+      },
+      {
+        "true": "deer",
+        "pred": "horse",
+        "count": 63
+      },
+      {
+        "true": "deer",
+        "pred": "bird",
+        "count": 62
+      }
+    ]
+  },
+  "greedyvig_l3_test": {
+    "test_acc": 87.19,
+    "macro_f1": 87.16,
+    "animal_vs_vehicle": {
+      "animal_6cls_avg_acc": 84.12,
+      "vehicle_4cls_avg_acc": 91.8,
+      "gap_vehicle_minus_animal": 7.68
+    },
+    "per_class_acc": {
+      "airplane": 88.7,
+      "automobile": 93.2,
+      "bird": 83.2,
+      "cat": 73.5,
+      "deer": 87.8,
+      "dog": 80.5,
+      "frog": 90.0,
+      "horse": 89.7,
+      "ship": 93.1,
+      "truck": 92.2
+    },
+    "top5_confusions": [
+      {
+        "true": "cat",
+        "pred": "dog",
+        "count": 109
+      },
+      {
+        "true": "dog",
+        "pred": "cat",
+        "count": 103
+      },
+      {
+        "true": "automobile",
+        "pred": "truck",
+        "count": 45
+      },
+      {
+        "true": "cat",
+        "pred": "bird",
+        "count": 36
+      },
+      {
+        "true": "bird",
+        "pred": "deer",
+        "count": 36
+      }
+    ]
+  },
+  "explainability_samples_cifar_animals": [
+    {
+      "class_name": "cat",
+      "test_index": 8594,
+      "confidence": 99.56,
+      "query_node": 27,
+      "layer1_neighbors": [
+        26,
+        28,
+        53,
+        29,
+        21,
+        52,
+        54,
+        18
+      ],
+      "layer3_neighbors": [
+        28,
+        26,
+        29,
+        18,
+        21,
+        42,
+        20,
+        36
+      ]
+    },
+    {
+      "class_name": "horse",
+      "test_index": 732,
+      "confidence": 99.99,
+      "query_node": 27,
+      "layer1_neighbors": [
+        29,
+        28,
+        21,
+        26,
+        46,
+        20,
+        34,
+        18
+      ],
+      "layer3_neighbors": [
+        28,
+        19,
+        34,
+        29,
+        20,
+        30,
+        18,
+        26
+      ]
+    },
+    {
+      "class_name": "dog",
+      "test_index": 7364,
+      "confidence": 99.69,
+      "query_node": 27,
+      "layer1_neighbors": [
+        35,
+        19,
+        59,
+        50,
+        12,
+        52,
+        18,
+        51
+      ],
+      "layer3_neighbors": [
+        35,
+        18,
+        19,
+        43,
+        52,
+        33,
+        11,
+        28
+      ]
+    }
+  ],
+  "animals10_detailed_eval": null
+}

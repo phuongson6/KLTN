@@ -21,6 +21,64 @@ from src.graph_builder import (
 )
 
 
+class ConvPatchStem(nn.Module):
+    """
+    Bước 1 (cải tiến): Trích xuất đặc trưng cục bộ bằng Conv Stem (giống GreedyViG/SAG-ViT)
+    để thay thế phép chiếu tuyến tính PatchEmbedding trên đồ thị thuần.
+
+    Input : images shape (B, 3, H, W)
+    Output: nodes  shape (B, N, D) với N = (H // patch_size) * (W // patch_size)
+    """
+
+    def __init__(
+        self,
+        img_size: int = 32,
+        patch_size: int = 4,
+        in_channels: int = 3,
+        embed_dim: int = 128,
+        use_pos_embed: bool = True,
+    ) -> None:
+        super().__init__()
+        # Import cục bộ để tránh circular import với src.papers.* (vốn import MLPHead từ src.model)
+        from src.papers.common import build_conv_stem
+
+        assert img_size % patch_size == 0, (
+            f"img_size ({img_size}) phải chia hết cho patch_size ({patch_size})"
+        )
+        self.img_size = img_size
+        self.patch_size = patch_size
+        self.grid_size = img_size // patch_size
+        self.num_patches = self.grid_size * self.grid_size
+        self.embed_dim = embed_dim
+
+        self.stem = build_conv_stem(
+            in_channels=in_channels,
+            embed_dim=embed_dim,
+            downsample_factor=patch_size,
+        )
+        if use_pos_embed:
+            self.pos_embed: Optional[nn.Parameter] = nn.Parameter(
+                torch.zeros(1, self.num_patches, embed_dim)
+            )
+            nn.init.trunc_normal_(self.pos_embed, std=0.02)
+        else:
+            self.pos_embed = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Input : x     shape (B, C, H, W)
+        Output: nodes shape (B, N, D)
+        """
+        feat = self.stem(x)  # (B, D, grid, grid)
+        nodes = feat.flatten(2).transpose(1, 2)  # (B, N, D)
+        if self.pos_embed is not None:
+            nodes = nodes + self.pos_embed
+        assert nodes.shape == (x.size(0), self.num_patches, self.embed_dim), (
+            f"Sai shape đầu ra ConvPatchStem: {nodes.shape}"
+        )
+        return nodes
+
+
 class GCNLayer(nn.Module):
     """
     Bước 3a: Tầng Tích chập Đồ thị (Graph Convolutional Network - Kipf & Welling, ICLR 2017).
@@ -193,16 +251,33 @@ class GNNBlock(nn.Module):
 
 
 class ReadoutLayer(nn.Module):
-    """Bước 4: Gộp toàn bộ N nút đồ thị bằng Global Average Pooling."""
+    """
+    Bước 4: Gộp toàn bộ N nút đồ thị.
+      - 'gap'    : Global Average Pooling -> (B, D) (giữ tương thích checkpoint cũ).
+      - 'gap_gmp': Nối Concat(GAP, GMP)   -> (B, 2*D) (giữ cả đặc trưng nền và điểm nổi bật).
+    """
+
+    def __init__(self, readout_type: str = "gap") -> None:
+        super().__init__()
+        readout_type = readout_type.lower()
+        assert readout_type in ("gap", "gap_gmp"), (
+            f"readout_type phải là 'gap' hoặc 'gap_gmp', nhận '{readout_type}'"
+        )
+        self.readout_type = readout_type
 
     def forward(self, nodes: torch.Tensor) -> torch.Tensor:
         """
         Input : nodes     shape (B, N, D)
-        Output: graph_emb shape (B, D)
+        Output: graph_emb shape (B, D) nếu 'gap' hoặc (B, 2*D) nếu 'gap_gmp'
         """
         assert nodes.ndim == 3, f"nodes phải có 3 chiều (B, N, D), nhận {nodes.shape}"
-        graph_emb = nodes.mean(dim=1)
-        assert graph_emb.shape == (nodes.size(0), nodes.size(2))
+        gap = nodes.mean(dim=1)
+        if self.readout_type == "gap":
+            assert gap.shape == (nodes.size(0), nodes.size(2))
+            return gap
+        gmp = nodes.amax(dim=1)
+        graph_emb = torch.cat([gap, gmp], dim=-1)
+        assert graph_emb.shape == (nodes.size(0), nodes.size(2) * 2)
         return graph_emb
 
 
@@ -251,6 +326,8 @@ class VisionGNN(nn.Module):
         dropout: float = 0.1,
         dynamic_graph: bool = True,
         use_pos_embed: bool = True,
+        use_conv_stem: bool = False,
+        readout_type: str = "gap",
     ) -> None:
         super().__init__()
         self.img_size = img_size
@@ -261,14 +338,25 @@ class VisionGNN(nn.Module):
         self.num_classes = num_classes
         self.gnn_type = gnn_type.lower()
         self.dynamic_graph = dynamic_graph
+        self.use_conv_stem = use_conv_stem
+        self.readout_type = readout_type.lower()
 
-        self.patch_embed = PatchEmbedding(
-            img_size=img_size,
-            patch_size=patch_size,
-            in_channels=in_channels,
-            embed_dim=embed_dim,
-            use_pos_embed=use_pos_embed,
-        )
+        if use_conv_stem:
+            self.patch_embed: nn.Module = ConvPatchStem(
+                img_size=img_size,
+                patch_size=patch_size,
+                in_channels=in_channels,
+                embed_dim=embed_dim,
+                use_pos_embed=use_pos_embed,
+            )
+        else:
+            self.patch_embed = PatchEmbedding(
+                img_size=img_size,
+                patch_size=patch_size,
+                in_channels=in_channels,
+                embed_dim=embed_dim,
+                use_pos_embed=use_pos_embed,
+            )
         self.blocks = nn.ModuleList(
             [
                 GNNBlock(
@@ -283,8 +371,9 @@ class VisionGNN(nn.Module):
                 for _ in range(num_layers)
             ]
         )
-        self.readout = ReadoutLayer()
-        self.head = MLPHead(embed_dim=embed_dim, num_classes=num_classes, dropout=dropout)
+        self.readout = ReadoutLayer(readout_type=self.readout_type)
+        head_in_dim = embed_dim * 2 if self.readout_type == "gap_gmp" else embed_dim
+        self.head = MLPHead(embed_dim=head_in_dim, num_classes=num_classes, dropout=dropout)
 
     def forward(
         self,
@@ -331,5 +420,7 @@ def describe_architecture(model: VisionGNN) -> Dict[str, Union[int, str, bool]]:
         "num_layers": model.num_layers,
         "k": model.k,
         "dynamic_graph": model.dynamic_graph,
+        "use_conv_stem": model.use_conv_stem,
+        "readout_type": model.readout_type,
         "params": count_parameters(model),
     }

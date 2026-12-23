@@ -43,6 +43,26 @@ def resolve_dataset_dims(args: argparse.Namespace) -> Tuple[str, int, int]:
     )
 
 
+def compute_class_weights(train_dataset, num_classes: int = 10) -> torch.Tensor:
+    """
+    Tính trọng số nghịch đảo tần suất lớp trên tập train (chuẩn hóa mean = 1.0)
+    nhằm cải thiện Macro-F1 trên dữ liệu mất cân bằng như Animals-10.
+    """
+    if isinstance(train_dataset, torch.utils.data.Subset):
+        base_targets = train_dataset.dataset.targets
+        indices = train_dataset.indices
+        labels = torch.tensor([int(base_targets[i]) for i in indices], dtype=torch.long)
+    elif hasattr(train_dataset, "targets"):
+        labels = torch.as_tensor(train_dataset.targets, dtype=torch.long)
+    else:
+        labels = torch.tensor([int(train_dataset[i][1]) for i in range(len(train_dataset))], dtype=torch.long)
+
+    counts = torch.bincount(labels, minlength=num_classes).float()
+    weights = 1.0 / counts.clamp_min(1.0)
+    weights = weights / weights.mean()
+    return weights
+
+
 def compute_macro_f1(preds: torch.Tensor, targets: torch.Tensor, num_classes: int = 10) -> float:
     """Tính Macro-F1 (%) bằng PyTorch thuần — hữu ích cho dữ liệu lệch lớp như Animals-10."""
     f1_sum = 0.0
@@ -137,6 +157,8 @@ def build_model(args: argparse.Namespace) -> nn.Module:
             num_heads=4,
             dropout=args.dropout,
             dynamic_graph=True,
+            use_conv_stem=getattr(args, "use_conv_stem", False),
+            readout_type=getattr(args, "readout_type", "gap"),
         )
     if args.gnn_type in PAPER_MODEL_NAMES:
         return build_paper_model(
@@ -177,14 +199,39 @@ def run_training(args: argparse.Namespace) -> Dict[str, List[float]]:
     model = build_model(args).to(device)
     n_params = count_parameters(model)
 
-    criterion = nn.CrossEntropyLoss()
+    use_conv_stem = getattr(args, "use_conv_stem", False)
+    readout_type = getattr(args, "readout_type", "gap")
+    label_smoothing = getattr(args, "label_smoothing", 0.0)
+    class_weighted = getattr(args, "class_weighted", False)
+
+    class_weights: Optional[torch.Tensor] = None
+    if class_weighted:
+        class_weights = compute_class_weights(train_loader.dataset, num_classes=10).to(device)
+
+    criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-5)
+
+    flags: List[str] = []
+    if args.gnn_type in ("gcn", "gat"):
+        if use_conv_stem:
+            flags.append("conv_stem")
+        if readout_type != "gap":
+            flags.append(f"readout={readout_type}")
+    if class_weighted:
+        flags.append("class_weighted")
+    if label_smoothing > 0.0:
+        flags.append(f"ls={label_smoothing}")
+    if args.weight_decay != 1e-4:
+        flags.append(f"wd={args.weight_decay:g}")
+    if args.dropout != 0.1:
+        flags.append(f"drop={args.dropout:g}")
+    flags_str = f" | flags=[{', '.join(flags)}]" if flags else ""
 
     print("=" * 84)
     print(f" THỰC NGHIỆM: {args.exp_name} | {dataset.upper()} ({img_size}x{img_size}, p={patch_size})"
           f" | {args.gnn_type.upper()} | k={args.k} | L={args.num_layers}"
-          f" | params={n_params:,} | device={device}")
+          f" | params={n_params:,} | device={device}{flags_str}")
     print("=" * 84)
 
     history: Dict[str, List[float]] = {
@@ -267,6 +314,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight_decay", type=float, default=1e-4)
     p.add_argument("--dropout", type=float, default=0.1)
+    p.add_argument("--use_conv_stem", action="store_true", help="Dùng ConvPatchStem thay PatchEmbedding tuyến tính (GCN/GAT)")
+    p.add_argument("--readout_type", type=str, default="gap", choices=["gap", "gap_gmp"], help="Kiểu gộp nút Readout (GCN/GAT)")
+    p.add_argument("--label_smoothing", type=float, default=0.0, help="Hệ số label smoothing cho CrossEntropyLoss")
+    p.add_argument("--class_weighted", action="store_true", help="Cân bằng trọng số lớp nghịch đảo tần suất khi train")
     p.add_argument("--grad_clip", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--num_workers", type=int, default=2)
